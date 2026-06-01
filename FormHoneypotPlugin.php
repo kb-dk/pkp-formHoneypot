@@ -20,7 +20,6 @@ use PKP\config\Config;
 use PKP\core\PKPApplication;
 use PKP\linkAction\LinkAction;
 use PKP\linkAction\request\AjaxModal;
-use PKP\session\SessionManager;
 use APP\core\Application;
 use APP\core\Request;
 use APP\plugins\generic\formHoneypot\FormHoneypotSettingsForm;
@@ -88,7 +87,7 @@ class FormHoneypotPlugin extends GenericPlugin {
 		}
 		return $success;
 	}
-	
+
 	/**
 	 * Get the display name of this plugin.
 	 * @return String
@@ -116,7 +115,7 @@ class FormHoneypotPlugin extends GenericPlugin {
 		}
 		return parent::getManagementVerbs($verbs);
 	}
-	
+
 	/**
 	 * Insert Form Honeypot page tag to footer, if page is the user registration
 	 * @param $hookName string Name of hook calling function
@@ -124,7 +123,7 @@ class FormHoneypotPlugin extends GenericPlugin {
 	 * @return boolean
 	 */
 	function insertTag($hookName, $args) {
-		$templateMgr = TemplateManager::getManager(Application::get()->getRequest()); 
+		$templateMgr = TemplateManager::getManager(Application::get()->getRequest());
 
 		$element = $this->getSetting(PKPApplication::CONTEXT_SITE, 'customElement');
 
@@ -134,7 +133,7 @@ class FormHoneypotPlugin extends GenericPlugin {
 			$page = $request->getRequestedPage();
 			$op = $request->getRequestedOp();
 		}
-		
+
 		if (isset($element) && $page === 'user' && substr($op, 0, 8) === 'register') {
 			$templateMgr->assign('element', $element);
 			$output =& $args[2];
@@ -150,12 +149,12 @@ class FormHoneypotPlugin extends GenericPlugin {
 	 * @return boolean
 	 */
 	function validateHoneypot($hookName, $params) {
-		
+		error_log('validate honeypot');
 		$element = $this->getSetting(PKPApplication::CONTEXT_SITE, 'customElement');
 		$minTime = $this->getSetting(PKPApplication::CONTEXT_SITE, 'formHoneypotMinimumTime');
 		$maxTime = $this->getSetting(PKPApplication::CONTEXT_SITE, 'formHoneypotMaximumTime');
 		$form = $params[0];
-		// If we have an element selected as a honeypot, check it 
+		// If we have an element selected as a honeypot, check it
 		if (isset($element) && isset($form)) {
 			$value = $form->getData($element);
 			// Is it localized?
@@ -174,18 +173,20 @@ class FormHoneypotPlugin extends GenericPlugin {
 		}
 		if ($form && $form->isValid() && ($minTime > 0 || $maxTime > 0)) {
 			// Get the initial access to this form within this session
-			$sessionManager = SessionManager::getManager(Application::get()->getRequest());
-			$session = $sessionManager->getUserSession();
-			$started = $session->getSessionVar($this->getName()."::".$this->formTimerSetting);
+			$request = Application::get()->getRequest();
+			$session = $request->getSession();
+			$key = $this->getName() . '::' . $this->formTimerSetting;
+			$started = $session->get($key);
 			$current = time();
 			if (!$started || ($minTime > 0 && $current - $started < $minTime) || ($maxTime > 0 && $current - $started > $maxTime)) {
 				$form->addError(
 					'username',
 					__('plugins.generic.formHoneypot.invalidSessionTime')
 				);
-				$session->setSessionVar($this->getName()."::".$this->formTimerSetting, time());
+				$session->put($key, time());
+
 			} else {
-				$session->unsetSessionVar($this->getName()."::".$this->formTimerSetting);
+				$session->forget($key);
 			}
 		}
 		return false;
@@ -201,11 +202,12 @@ class FormHoneypotPlugin extends GenericPlugin {
 		 * remember when this form was initialized for the user
 		 * we'll store it as a user setting on form execution
 		 */
-		$sessionManager = SessionManager::getManager(Application::get()->getRequest());
-		$session = $sessionManager->getUserSession();
-		$started = $session->getSessionVar($this->getName()."::".$this->formTimerSetting);
+		$request = Application::get()->getRequest();
+		$session = $request->getSession();
+		$key = $this->getName() . '::' . $this->formTimerSetting;
+		$started = $session->get($key);
 		if (!$started) {
-			$session->setSessionVar($this->getName()."::".$this->formTimerSetting, time());
+			$session->put($key, time());
 		}
 		return false;
 	}
@@ -236,7 +238,7 @@ class FormHoneypotPlugin extends GenericPlugin {
 		}
 	}
 
-    /**
+	/**
 	 * Fetch the form.
 	 * @copydoc Form::fetch()
 	 */
@@ -280,17 +282,17 @@ class FormHoneypotPlugin extends GenericPlugin {
 	 * @see TemplateManager::display()
 	 */
 	function handleTemplateDisplay($hookName, $args) {
-		
+
 		$templateMgr = $args[0];
-		
+
 		$template = $args[1];
 
 		switch ($template) {
 			case 'frontend/pages/userRegister.tpl':
-					$customElement = $this->getSetting(PKPApplication::CONTEXT_SITE, 'customElement');
-					if (!empty($customElement)) {
-						$templateMgr->registerFilter("output", array($this, 'addCustomElement'));
-					}
+				$customElement = $this->getSetting(PKPApplication::CONTEXT_SITE, 'customElement');
+				if (!empty($customElement)) {
+					$templateMgr->registerFilter("output", array($this, 'addCustomElement'));
+				}
 				break;
 		}
 		return false;
@@ -315,15 +317,15 @@ class FormHoneypotPlugin extends GenericPlugin {
 	 * @return $string
 	 */
 	function addCustomElement($output, $templateMgr) {
-		/* 
+		/*
 		 * Testing if we have a form#register here? A way of confirming the template. (yes, a regular expression is not the ideal way to do this,
 		 * but with only one attribute, a regular expression should work okay here)
-		*/ 
+		*/
 		if (preg_match('/<form[^>]+id="register"[^>]+>/', $output, $matches, PREG_OFFSET_CAPTURE) === 1) {
 			$matches = array();
 			if (preg_match_all('/(\s*<div[^>]+class="fields"[^>]*>\s*)/', $output, $matches, PREG_OFFSET_CAPTURE)) {
 				$placement = rand(0, count($matches[0])-1);
-				
+
 				$templateMgr = TemplateManager::getManager(Application::get()->getRequest());
 
 				$element = $this->getSetting(PKPApplication::CONTEXT_SITE, 'customElement');
@@ -347,8 +349,8 @@ class FormHoneypotPlugin extends GenericPlugin {
 	 */
 	function generateElementName () {
 		return $this->elementNames['s'][rand(0, count($this->elementNames['s'])-1)] .
-				$this->elementNames['v'][rand(0, count($this->elementNames['v'])-1)] .
-				$this->elementNames['p'][rand(0, count($this->elementNames['p'])-1)];
+			$this->elementNames['v'][rand(0, count($this->elementNames['v'])-1)] .
+			$this->elementNames['p'][rand(0, count($this->elementNames['p'])-1)];
 	}
 }
 ?>
